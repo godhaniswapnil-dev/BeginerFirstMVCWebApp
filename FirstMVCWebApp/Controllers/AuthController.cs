@@ -1,0 +1,114 @@
+﻿using FirstMVCWebApp.Data;
+using FirstMVCWebApp.Dto;
+using FirstMVCWebApp.Models;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
+using System.IdentityModel.Tokens.Jwt;
+using System.Security.Claims;
+using System.Text;
+
+namespace FirstMVCWebApp.Controllers
+{
+    public class AuthController(AppDbContext _context) : Controller
+    {
+        public IActionResult Login()
+        {
+            ViewBag.SuccessMessage = TempData["SuccessMessage"];
+            return View();
+        }
+        public IActionResult Register()
+        {
+            return View();
+        }
+        public async Task<IActionResult> CreateUser(UserDto dto)
+        {
+            if (dto == null || String.IsNullOrEmpty(dto.Username) || String.IsNullOrEmpty(dto.Email) || String.IsNullOrEmpty(dto.Password))
+            {
+                ViewBag.ErrorMessage = "Kindly Fill All The Details";
+                return View("Register");
+            }
+            var existingUser = await _context.Users.FirstOrDefaultAsync(u => u.Email == dto.Email);
+
+            if (existingUser == null)
+            {
+                var user = new User { Username = dto.Username, Email = dto.Email, Password = dto.Password };
+
+                _context.Users.Add(user);
+                await _context.SaveChangesAsync();
+            }
+            else
+            {
+                ViewBag.ErrorMessage = "User with this email already exists.";
+                return View("Register");
+            }
+            TempData["SuccessMessage"] = "User created successfully. Please log in.";
+            return RedirectToAction("Login");
+        }
+
+        public async Task<IActionResult> LoginUser(UserDto dto)
+        {
+            if (dto == null || String.IsNullOrEmpty(dto.Email) || String.IsNullOrEmpty(dto.Password))
+            {
+                ViewBag.ErrorMessage = "Kindly Fill All The Details";
+                return View("Login");
+            }
+
+            var isUserExists = await _context.Users.FirstOrDefaultAsync(x => x.Email == dto.Email);
+
+            if (isUserExists == null)
+            {
+                ViewBag.ErrorMessage = "User With This Email Does Not Exist.";
+                return View("Login");
+            }
+            else
+            {
+                if (isUserExists.Password == dto.Password)
+                {
+                    var token = GenerateJwtToken(dto);
+
+                    Response.Cookies.Append("jwt_key", token, new CookieOptions
+                    {
+                        HttpOnly = true,
+                        Secure = true,
+                        SameSite = SameSiteMode.Strict,
+                        Expires = DateTimeOffset.UtcNow.AddMinutes(30)
+                    });
+                    return RedirectToAction("Index", "Dashboard");
+                }
+                else
+                {
+                    ViewBag.ErrorMessage = "Incorrect Password.";
+                    return View("Login");
+                }
+            }
+
+
+        }
+
+        private string GenerateJwtToken(UserDto dto)
+        {
+            var JwtHandler = new JwtSecurityTokenHandler();
+            var key = Encoding.UTF8.GetBytes("B8W8a7KRf7WB1vmUOvCC7ABvkyaZVKUMmzpK13zj3rE");
+
+            var TokenDescriptor = new SecurityTokenDescriptor
+            {
+                Subject = new System.Security.Claims.ClaimsIdentity(new[]
+                {
+                    new Claim(ClaimTypes.Name, dto.Email),
+                }),
+                Expires = DateTime.UtcNow.AddMinutes(30),
+                SigningCredentials = new SigningCredentials(new SymmetricSecurityKey(key), SecurityAlgorithms.HmacSha256Signature)
+            };
+            var token = JwtHandler.CreateToken(TokenDescriptor);
+
+            return JwtHandler.WriteToken(token);
+        }
+
+        public IActionResult LogoutUser()
+        {
+            Response.Cookies.Delete("jwt_key");
+            return RedirectToAction("Login");
+        }
+    }
+}
